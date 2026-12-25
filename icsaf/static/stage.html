@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>†Vibe-Patching†</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="stage">
+<header><span id="title">†Vibe-Patching†</span><time id="clock"></time></header>
+
+<main class="col left">
+  <h2 id="t-chat">&gt; chat</h2>
+  <div id="log" class="log"></div>
+  <div id="track" class="track"><div id="thumb" class="thumb"></div></div>
+  <div class="typing"><span id="typing"></span><span id="error" class="error"></span></div>
+  <form id="form" class="entry">
+    <input id="input" type="text" maxlength="500" autocomplete="off" autocapitalize="off"
+           autocorrect="off" spellcheck="false" aria-label="message" autofocus>
+    <button type="submit" aria-label="send">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <path d="M23.5 9.5A4.8 4.8 0 0 1 24 19H14" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M9.5 19l5.5-5v10z" fill="currentColor"/>
+      </svg>
+    </button>
+  </form>
+</main>
+
+<section class="col right">
+  <h2 id="t-system">&gt; system</h2>
+  <div class="row word-label" id="t-word">word:</div>
+  <div class="word" id="word">-</div>
+  <div class="row cv-label"><span id="t-cv">CV:</span><small id="offline" hidden>offline</small><small id="fallback" hidden>fallback</small></div>
+  <div class="cv" id="cv"></div>
+  <div class="qr" id="qr"></div>
+</section>
+
+<script src="/static/qrcode.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
