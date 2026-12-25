@@ -227,8 +227,14 @@ def test_cv_fallback():
         until(lambda: e.unoq.received == [s["cv"]])
         e.lm.fail_cv, e.lm.cv_text = False, "I cannot do that"
         e.say("Hi again")
+        until(lambda: len(e.state()["messages"]) == 4)
         s = until(lambda: (lambda s: s["word"] == "Vibing :)" and s)(e.state()))
         assert s["fallback"] and in_ranges(s["cv"])
+        e.lm.cv_text = "0,0,0,0,0,0"        # 全部0は音が消えるので採用しない
+        e.say("third")
+        until(lambda: len(e.state()["messages"]) == 6)
+        until(lambda: len(e.unoq.received) == 3)
+        assert in_ranges(e.unoq.received[-1])
 
 
 def test_schema_unsupported():
@@ -289,6 +295,40 @@ def test_unoq_stopped():
         e.say("Hi.")
         until(lambda: e.state()["offline"])
         assert e.state()["cv"] and time.monotonic() - t < 2
+
+
+def test_unoq_usb_and_network():
+    """USBを優先し、抜けたらネットワーク、ネットワークが切れたらUSBに戻る。"""
+    usb = MockUnoQ()
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "adb")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        env = {**os.environ, "PATH": d + ":" + os.environ["PATH"]}
+        with Env(env=env, unoq_usb=True, unoq_usb_port=usb.port) as e:
+            e.say("a")
+            until(lambda: len(usb.received) == 1)
+            usb.stop()
+            e.say("b")
+            until(lambda: len(e.unoq.received) == 1)
+            assert not e.state()["offline"]
+            usb = MockUnoQ(usb.port)
+            e.unoq.stop()
+            until(lambda: not e.state()["ai_busy"])
+            e.say("c")
+            until(lambda: len(usb.received) == 1)
+            assert not e.state()["offline"]
+
+
+def test_japanese_hint():
+    with Env(chat_japanese_hint="日本語で") as e:
+        for i, text in enumerate(("Hi.", "こんにちは", "ok")):
+            e.say(text)
+            until(lambda: len(e.state()["messages"]) == 2 * i + 2)
+        system = [r["messages"][0]["content"] for r in e.lm.requests
+                  if r["messages"][-1]["content"] in ("Hi.", "こんにちは", "ok")]
+        assert ["日本語で" in s for s in system] == [False, True, False], system
 
 
 def test_unoq_latest_wins():

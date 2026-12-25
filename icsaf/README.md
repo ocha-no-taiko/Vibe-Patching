@@ -5,15 +5,18 @@ Tusq と、Mac内のLM Studioで動くAIが会話し、AIの返答だけを CV1�
 
 ## 本番の起動手順
 
-1. **Uno Q**: 既存アプリ（v1.2.1 以降で `/api/admin/cv` がある版）を起動する。
-   Uno Q側の Cloudflare Tunnel は止め、観客キューと MIDI Auto は使わない（CVが上書きされる）。
-2. **ネットワーク**: Mac と Uno Q を同じネットワークにつなぐ。
-   `arduino.local` で見つからなければ、`config.json` の `unoq_url` を `http://<Uno QのIP>:8080` にする。
+1. **Uno Q**: Arduino App Lab で「†Vibe-Patching† v1.2.1 (PW update)」を Run する。
+   - 同じ名前が2つある。使うのは2026-12-02に追加した版（フォルダ名の末尾が `20261202-185214`）。
+     v1.4 は、CVを受け取ったときにボード内の通信が固まる不具合が直っていないので使わない。
+   - Uno Q側の Cloudflare Tunnel は、Uno Qのターミナルで `sudo systemctl stop cloudflared` を実行して止める
+     （再起動すると復活する）。観客キューと MIDI Auto は使わない。どちらもCVが上書きされる。
+2. **接続**: Mac と Uno Q を USB でつなぐ。できれば同じWi-Fiにも入れておく。
+   USBを優先し、使えなければ自動でWi-Fi（`unoq_url`）に切り替わる。挿し直しても設定は要らない。
 3. **LM Studio**: Developer タブでサーバーを起動する。モデルの読み込みは次の手順で自動的に行う。
 4. **`start.command` をダブルクリック**する。本番画面がブラウザで開くので、全画面にする。
 5. ターミナルで次の3つを確かめる。
    - `[LM] 準備完了`（本番画面の `loading model...` も消える。初回は30秒ほどかかる）
-   - `[Uno Q] 接続できました`
+   - `[Uno Q] USB経由でつながりました`（Wi-Fiなら「ネットワーク経由」）
    - `[QR] https://….trycloudflare.com/`
 6. 1回送信して音が変わること、モバイル回線のスマホでQRから開けることを確かめる。
 
@@ -49,10 +52,13 @@ Tusq と、Mac内のLM Studioで動くAIが会話し、AIの返答だけを CV1�
 |---|---|
 | `performer_name` | 本番者の表示名 |
 | `model` | LM Studio のモデル名。空なら自動で選ぶ |
-| `unoq_url` / `unoq_password` | Uno Q のURLと管理者パスワード |
+| `unoq_usb` / `unoq_usb_port` | USB接続を使うか / 転送に使うMac側のポート。App Lab が入れる `adb` を使う |
+| `unoq_url` / `unoq_password` | Wi-Fiで使う Uno Q のURLと管理者パスワード。名前で見つからなければ `http://<IP>:8080` |
 | `tunnel` | `false` にすると、LAN内のURLだけを使う |
 | `public_url` | 決まったURLで公開する場合に書く。トンネルは起動しない |
 | `chat_system_prompt` / `cv_system_prompt` | 会話用・CV変換用のプロンプト |
+| `chat_japanese_hint` | 日本語で話しかけられたときだけ、会話用プロンプトに足す文 |
+| `cv_input_template` | CV変換に渡す文の枠。`{reply}` にAIの返答が入る |
 | `chat_json_schema` / `cv_json_schema` | `"auto"` / `true` / `false`。下の「モデルについて」を参照 |
 | `reasoning_effort` | 思考の長さ。空文字にすると送らない |
 | `cv_temperature` / `history_messages` | CV変換の temperature / 会話に渡す発言数 |

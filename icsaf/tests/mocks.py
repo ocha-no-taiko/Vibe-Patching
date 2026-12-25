@@ -125,6 +125,7 @@ def start_server(lm_port, unoq_port, stage_port, viewer_port, stdout=None, env=N
     cfg = {
         "lmstudio_url": f"http://127.0.0.1:{lm_port}/v1",
         "unoq_url": f"http://127.0.0.1:{unoq_port}", "unoq_password": PASSWORD,
+        "unoq_usb": False,
         "stage_port": stage_port, "viewer_port": viewer_port, "tunnel": False,
         "cv_system_prompt": "You are a synthesizer patch generator.", **config,
     }

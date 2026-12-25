@@ -28,6 +28,8 @@ DEFAULTS = {
     "performer_name": "Tusq",
     "lmstudio_url": "http://localhost:1234/v1",
     "model": "",
+    "unoq_usb": True,            # USBでつながっていれば、そちらを優先する
+    "unoq_usb_port": 18080,      # USB転送に使うMac側のポート
     "unoq_url": "http://arduino.local:8080",
     "unoq_password": "vibeadmin",
     "tunnel": True,
@@ -35,7 +37,9 @@ DEFAULTS = {
     "stage_port": 8000,
     "viewer_port": 8001,
     "chat_system_prompt": "Reply in one short sentence, under 60 characters.",
+    "chat_japanese_hint": "",    # 日本語で話しかけられたときだけ、プロンプトの末尾に足す
     "cv_system_prompt": "Answer with 6 integers (0-255): PITCH, FOLD, MOD, WOGGLE, LPG, SPACE_OUT.",
+    "cv_input_template": "{reply}",
     "chat_json_schema": "auto",  # "auto" / true / false
     "cv_json_schema": "auto",    # "auto" / true / false
     "reasoning_effort": "low",   # 空文字なら送らない
@@ -224,7 +228,11 @@ class LMStudio:
         self._call([{"role": "user", "content": "hi"}], WARMUP_TIMEOUT, max_tokens=1)
 
     def chat(self, history):
-        msgs = [{"role": "system", "content": self.cfg["chat_system_prompt"]}] + history
+        system = self.cfg["chat_system_prompt"]
+        # 短い日本語には英語で返しがちなので、こちらで判定して念を押す
+        if self.cfg["chat_japanese_hint"] and re.search("[ぁ-んァ-ヶ一-龥]", history[-1]["content"]):
+            system += "\n" + self.cfg["chat_japanese_hint"]
+        msgs = [{"role": "system", "content": system}] + history
         deadline = time.monotonic() + self.cfg["lm_timeout_sec"]
         reply = ""
         if self.chat_schema:
@@ -246,25 +254,27 @@ class LMStudio:
         """返答文を整数6個にする。失敗したら例外。"""
         deadline = time.monotonic() + self.cfg["lm_timeout_sec"]
         msgs = [{"role": "system", "content": self.cfg["cv_system_prompt"]},
-                {"role": "user", "content": reply}]
+                {"role": "user",
+                 "content": self.cfg["cv_input_template"].replace("{reply}", reply)}]
         temp = self.cfg["cv_temperature"]
         if self.cv_schema:
             try:
                 cv = parse_cv(self._call(msgs, deadline - time.monotonic(), temperature=temp,
                                          response_format=CV_SCHEMA).get("content"))
-                if cv:
+                if cv and any(cv):
                     return cv
             except urllib.error.HTTPError as e:
                 if e.code == 400:
                     self.cv_schema = False
                 log("LM", f"json_schema 指定が失敗（HTTP {e.code}）。指定なしで再試行します")
-        for _ in range(2):      # 数値以外が返ったら、時間内で一度だけやり直す
+        # 数値以外や、音が消える「全部0」が返ったら、時間内で一度だけやり直す
+        for _ in range(2):
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError("CV変換が時間切れです")
             text = self._call(msgs, left, temperature=temp).get("content")
             cv = parse_cv(text)
-            if cv:
+            if cv and any(cv):
                 return cv
         raise ValueError(f"6つの整数を取り出せませんでした: {text!r:.80}")
 
@@ -272,8 +282,17 @@ class LMStudio:
 # ------------------------------------------------------------
 # Uno Q
 # ------------------------------------------------------------
+def find_adb():
+    """Arduino App Lab（または Arduino IDE）が入れた adb を探す。"""
+    found = glob.glob(os.path.expanduser("~/Library/Arduino15/packages/arduino/tools/adb/*/adb"))
+    return shutil.which("adb") or (sorted(found)[-1] if found else None)
+
+
 class UnoQ:
-    """CVを順番に1つずつ送る。送信待ちの間に新しい値が来たら、最新だけを送る。"""
+    """CVを順番に1つずつ送る。送信待ちの間に新しい値が来たら、最新だけを送る。
+
+    USB（adb の転送）とネットワークの2経路を持ち、片方が失敗したらもう片方で送る。
+    """
 
     def __init__(self, cfg, on_change):
         self.base = cfg["unoq_url"].rstrip("/")
@@ -285,6 +304,11 @@ class UnoQ:
         self.started = None     # 送信を始めた時刻
         self.failed = False
         self.ip = None
+        self.usb_port = cfg["unoq_usb_port"]
+        self.adb = find_adb() if cfg["unoq_usb"] else None
+        self.routes = [("USB", self._post_usb)] if self.adb else []
+        self.routes.append(("ネットワーク", self._post_net))
+        self.route = None       # 最後に成功した経路
 
     def offline(self):
         with self.cond:
@@ -299,6 +323,30 @@ class UnoQ:
             self.cond.notify()
 
     def _post(self, path, body):
+        error = None
+        # 前回成功した経路から試す
+        for name, post in sorted(self.routes, key=lambda r: r[0] != self.route):
+            try:
+                res = post(path, body)
+            except urllib.error.HTTPError:
+                raise       # Uno Q には届いているので、経路を変えても同じ
+            except Exception as e:
+                error = e
+                continue
+            if name != self.route:
+                self.route = name
+                log("Uno Q", f"{name}経由でつながりました")
+            return res
+        raise error
+
+    def _post_usb(self, path, body):
+        # 挿し直すと転送の設定が消えるので、毎回かけ直す（設定済みなら一瞬で終わる）
+        subprocess.run([self.adb, "forward", f"tcp:{self.usb_port}", "tcp:8080"], check=True,
+                       timeout=2, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        return post_json(f"http://127.0.0.1:{self.usb_port}{path}", body, self.timeout)
+
+    def _post_net(self, path, body):
         """arduino.local の名前解決は遅いことがあるので、成功したIPを覚えて使う。"""
         u = urllib.parse.urlsplit(self.base)
         if u.scheme != "http":
@@ -317,12 +365,12 @@ class UnoQ:
     def check(self):
         try:
             self._post("/api/admin/login", {"password": self.password})
-            log("Uno Q", f"接続できました: {self.base}")
+            log("Uno Q", "接続できました")
         except urllib.error.HTTPError as e:
             log("Uno Q", "パスワードが違います（config.json の unoq_password）" if e.code == 403
                 else f"HTTP {e.code}（ボード側のアプリの版を確認してください）")
         except Exception as e:
-            log("Uno Q", f"接続できません: {self.base} ({describe(e)})。次のターンでまた送ります")
+            log("Uno Q", f"接続できません: USB / {self.base} ({describe(e)})。次のターンでまた送ります")
 
     def loop(self):
         self.check()
@@ -335,7 +383,7 @@ class UnoQ:
             try:
                 res = self._post("/api/admin/cv", {"values": cv, "password": self.password})
                 failed = not res.get("ok")
-                log("Uno Q", f"拒否されました: {res}" if failed else f"送信 {cv}")
+                log("Uno Q", f"拒否されました: {res}" if failed else f"送信 {cv}（{self.route}）")
             except Exception as e:
                 failed = True
                 log("Uno Q", f"送信に失敗: {e!r}")
